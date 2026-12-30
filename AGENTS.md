@@ -15,10 +15,10 @@ here rather than relying on one agent's chat memory.
   in this repo, based on `jonte1809/ztOS` branch `samsung-hero2lte`, plus
   improvements; commit and push when verified.
 - **Done and verified:**
-  - Kernel + boot image built from scratch with 48 patches (now 49 with
-    2026-12-30 patch 0049, not yet built) and stock
-    `G935FXXU8EVH3` DTBH: `out/ztos-hero2lte-boot.img` 31,787,008 B, sha256
-    `64323ac13afb1800ba4b09c3308250a890de01d4ca017946a20e49f0d152064b`
+  - Kernel + boot image built from scratch with 49 patches (2026-12-30 patch
+    0049 flashed + live-verified) and stock `G935FXXU8EVH3` DTBH:
+    `out/ztos-hero2lte-boot.img` 31,787,008 B, sha256
+    `129f8b1258ffa68b244d3c95dc9f7c6f09caed972613eed9553a038d56a576cf`
     (details below).
   - New cleanup patch `0036` (untracked, removes reverted VPP code, fixes
     warnings); docs updated (`README.md`, device `README.md`, `installer/README.md`,
@@ -256,12 +256,11 @@ Prepared caches/tools (re-create if `/mnt/hdd/tmp/opencode` was wiped):
 | What | Path |
 |---|---|
 | Cross toolchain (aarch64 GCC 14.3.rel1) | `/mnt/hdd/tmp/opencode/toolchain/arm-gnu-toolchain-14.3.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-` |
-| Static busybox (aarch64) | `/mnt/hdd/tmp/opencode/tools/bb/bin/busybox.static` |
+| Static busybox (aarch64, Alpine 1.36.1) | `/mnt/hdd/tmp/opencode/bbapk/bin/busybox.static` |
 | dream2lte-mainline (shim + boot tools, pinned `01355fe5e10c2be963154aeddc28d20fef0e9e12`) | `/mnt/hdd/tmp/opencode/dream2lte-mainline` |
-| dtc/fdtput/fdtdump + libfdt | `/mnt/hdd/tmp/opencode/tools/x_dtc/usr/bin` + `LD_LIBRARY_PATH=/mnt/hdd/tmp/opencode/tools/x_dtc/usr/lib` |
-| bc | `/mnt/hdd/tmp/opencode/tools/x_bc/usr/bin` |
-| mtools (`mcopy` etc.) | `/mnt/hdd/tmp/opencode/tools/x_mtools/usr/bin` |
-| dosfstools (`mkfs.fat`) | `/mnt/hdd/tmp/opencode/tools/x_dosfstools/usr/bin` |
+| dtc/fdtput/fdtdump + libfdt | `/mnt/hdd/tmp/opencode/tools/x_dtc/bin` + `LD_LIBRARY_PATH=/mnt/hdd/tmp/opencode/tools/x_dtc/bin` |
+| bc | host `bc` (3.x available) |
+| mtools + dosfstools (`mcopy`, `mkfs.fat`) | `/mnt/hdd/tmp/opencode/tools/x_apps/usr/bin` |
 | qemu-user-static (`qemu-aarch64-static`) | `/mnt/hdd/tmp/opencode/tools/x_qemu-user-static/usr/bin` |
 | Stock G935F DBT AP firmware (`G935FXXU8EVH3`/`G935FOXJ8EVH3`) | `/mnt/hdd/ztos-cache/stock-g935f/AP_G935FXXU8EVH3_CL17096628_QB54752625_REV00_user_low_ship_meta.tar.md5`; decompressed BOOT image at `.../BOOT.img` (38,050,080 B) |
 | Already downloaded Arch Linux ARM tarball (~790 MB) | `/mnt/hdd/ztos-cache/ztos-work/alarm.tar.gz` |
@@ -280,10 +279,10 @@ when invoking scripts.
 
 ```bash
 cd /mnt/hdd/Projects/ztOSS7E
-export PATH=/mnt/hdd/tmp/opencode/toolchain/arm-gnu-toolchain-14.3.rel1-x86_64-aarch64-none-linux-gnu/bin:/mnt/hdd/tmp/opencode/tools/x_dtc/usr/bin:/mnt/hdd/tmp/opencode/tools/x_bc/usr/bin:/mnt/hdd/tmp/opencode/tools/x_mtools/usr/bin:/mnt/hdd/tmp/opencode/tools/x_dosfstools/usr/bin:$PATH
-export LD_LIBRARY_PATH=/mnt/hdd/tmp/opencode/tools/x_dtc/usr/lib
+export PATH=/mnt/hdd/tmp/opencode/toolchain/arm-gnu-toolchain-14.3.rel1-x86_64-aarch64-none-linux-gnu/bin:/mnt/hdd/tmp/opencode/tools/x_apps/usr/bin:/mnt/hdd/tmp/opencode/tools/x_dtc/bin:$PATH
+export LD_LIBRARY_PATH=/mnt/hdd/tmp/opencode/tools/x_dtc/bin
 BUILD_DIR=/mnt/hdd/ztos-cache/build-hero2lte \
-BUSYBOX=/mnt/hdd/tmp/opencode/tools/bb/bin/busybox.static \
+BUSYBOX=/mnt/hdd/tmp/opencode/bbapk/bin/busybox.static \
 D2L_SRC=/mnt/hdd/tmp/opencode/dream2lte-mainline \
 STOCK_BOOT=/mnt/hdd/ztos-cache/stock-g935f/BOOT.img \
 CROSS_COMPILE=/mnt/hdd/tmp/opencode/toolchain/arm-gnu-toolchain-14.3.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu- \
@@ -325,8 +324,9 @@ runs in nested user namespaces with `binfmt_misc` registered for qemu:
 
 ```bash
 cd /mnt/hdd/Projects/ztOSS7E
-BUSYBOX=/mnt/hdd/tmp/opencode/tools/bb/bin/busybox.static \
+BUSYBOX=/mnt/hdd/tmp/opencode/bbapk/bin/busybox.static \
 ZTOS_WORK=/mnt/hdd/ztos-cache/ztos-work \
+PATH=/mnt/hdd/tmp/opencode/tools/x_apps/usr/bin:$PATH \
 devices/samsung-hero2lte/twrp/make-zip.sh
 # -> out/ztOS-hero2lte-<version>-<date>.zip (+ .sha256)
 ```
@@ -362,7 +362,7 @@ README for the full table. Key ones:
 - 0037–0048: display/DECON experiments and fixes (GPU 650 MHz, BUCK6 900 mV,
   VCLK mux switch variants, double buffering via VPP base flip, watchdog
   screen-on/off tracking, flip wait restore). See device README.
-- 0049 (2026-12-30, unbuilt): clears both double buffers + resets VPP base in
+- 0049 (2026-12-30, built + flashed + verified): clears both double buffers + resets VPP base in
   `exynos8890_decon_screen_off()` called from `atomic_disable`; panel watchdog
   only recovers a real stall (2x500 ms below 3 frames) instead of sleep-cycling
   healthy 36 fps panels after a wake and leaving them at 0 fps (black).
@@ -442,7 +442,7 @@ Key conclusions:
   simpledrm reporting connector state (DPMS paths may not); 100 ms busy-wait in
   decon_wait_transfer_end blocks the DRM commit thread.
 
-### Screen off / on symptom (2026-12-30, test-L phone) — fixed in 0049, unbuilt
+### Screen off / on symptom (2026-12-30, test-L phone) — fixed in 0049, flashed + verified
 
 User: "the screen doesnt wanna turn off. I press power and it turns off after
 30 seconds then doesnt turn back on."
@@ -483,10 +483,54 @@ no toolchain or `/mnt/hdd/ztos-cache` in this session):
 - Docs updated: device README patch list/count 49, top-level README, installer
   README, AGENTS.
 
-Next step: rebuild kernel boot image with patch 0049 (fresh BUILD_DIR or delete
-`linux` because patch series hash changed) and the system image (ztmetro +
-power.sh), flash, verify: power off clears screen immediately, power on panel
-stays alive at ~36–60 fps with no `panel at ... sleep in and out` log, and
-repeated off/on cycles work. Host phone network uses NM profile `ztos-usb` on
-`enp42s0f3u4` (host 172.16.42.2/24); phone reachable with password `ztos`
+**2026-12-30 rebuild + flash + live verification (kernel 0049):**
+- Rebuilt toolchain/deps from scratch on host: ARM GNU 14.3.rel1 in
+  `/mnt/hdd/tmp/opencode/toolchain/...`, static busybox 1.36.1 from Alpine apk
+  at `/mnt/hdd/tmp/opencode/bbapk/bin/busybox.static`, dtc/fdtput in
+  `/mnt/hdd/tmp/opencode/tools/x_dtc/bin` (+ `LD_LIBRARY_PATH` same dir),
+  dosfstools/mtools in `/mnt/hdd/tmp/opencode/tools/x_apps/usr/bin`,
+  dream2lte-mainline clone at pinned commit, stock `G935FXXU8EVH3` AP
+  downloaded via samloader-rs -> `/mnt/hdd/ztos-cache/stock-g935f/BOOT.img`.
+- `build-boot.sh --dev-recovery` with 49 patches, exit 0: boot image 31,787,008 B,
+  sha256 `129f8b1258ffa68b244d3c95dc9f7c6f09caed972613eed9553a038d56a576cf`
+  (`out/ztos-hero2lte-boot.img`), kernel `7.3.0-ztos-hero2lte`.
+- Flashed by writing image directly to `/dev/disk/by-partlabel/BOOT` over SSH
+  (phone was running test L) with `dd ... conv=fsync`, readback sha256 matched,
+  rebooted (`systemctl reboot`). Booted `#1 SMP PREEMPT_DYNAMIC Wed Dec 30
+  01:55:44 CET 2026`; dmesg shows double buffer + `post-switch div vclk=00030001
+  eclk=00010001 ctrl=01000017 trig=00001010`, VCLK 42 MHz.
+- Verified 3 consecutive POWER off/on cycles via `vkey` (KEY_POWER=116):
+  DPMS Off/On + `enabled` transitions, both buffers cleared to 0 at off
+  (`memrw rd 0xe2a00000` / `0xee500000`) and restored at on, DECON frame counter
+  advances (~23 frames/s idle after wake), ztmetro logs `Turning off`/`screen off`/
+  `Modesetting`/`screen on`; `dmesg | grep -c "panel at"` stayed 0 (no watchdog
+  sleep-cycle).
+- System image rebuilt: first run failed at `pacman -Syu` because
+  `linux-firmware-nvidia-20261224-1-any.pkg.tar.xz` download from
+  `mirror.archlinuxarm.org` was truncated (96 MB missing). Fixed by fetching
+  that package from `https://mirrors.tuna.tsinghua.edu.cn/archlinuxarm/` into
+  `/mnt/hdd/ztos-cache/ztos-work/pkg-cache` and setting the chroot
+  `/etc/pacman.d/mirrorlist` to Tsinghua / Waterloo / ca.us / mirror.archlinuxarm;
+  re-run succeeded in 19.2 min (`STAGE-OK`,
+  `/mnt/hdd/ztos-cache/ztos-work/hero2lte/root.img` 10,737,418,240 B).
+- Deployed updated `/usr/local/bin/ztmetro` (sha256
+  `24879eb25445f978becfb0474ad024e7bf25f4b3a60c39535440b60e090b6c29`) and
+  `/usr/local/bin/ztos-waydroid-power` (sha256
+  `5ededdcbddc9d35b0b6a2a33b1b4fc461d89dc276b50dfa3dfdc095c6c3f6c63`) to the
+  phone via SSH atomic install, rebooted; running ztmetro `/proc/<pid>/exe`
+  hash matches, `bash -n` OK. Verified 2 more off/on cycles after the 31.8 s
+  VCLK switch: DPMS Off/On, `ztmetro.log` `Waydroid screen-off policy completed`
+  then `Turning off` within ~0.45 s, `screen off` 54 ms later, `panel at` log
+  count 0.
+- Rebuilt TWRP zip (`make-zip.sh`, exit 0): `out/ztOS-hero2lte-0.2.3-BETA-1.3-20261230.zip`,
+  1,562,757,722 B, sha256
+  `b1cbddcba5719b9a8a584c9c1061fee4b36ef85fd22854541f5ac6d0955d89e8`;
+  zip checked with Python: `ztos/boot.img` 31,787,008 B sha256
+  `129f8b12...76cf` matches `out/ztos-hero2lte-boot.img`,
+  `ztos/rootfs.tar.xz` 1,529,848,604 B sha256
+  `724e71fe87bd7e01d7a42516b0b64675b93d3802f7c8f2c96aaab974a9b8e89c`,
+  `build-info` `BUILD_DATE=20261230`, 4 capability files.
+
+Host phone network uses NM profile `ztos-usb` on `enp42s0f3u4` (host
+172.16.42.2/24); phone reachable with password `ztos`
 (`/mnt/hdd/tmp/opencode/askpass.sh` + `setsid -w env SSH_ASKPASS=...`).
