@@ -239,7 +239,7 @@ with two GPUs) make QEMU stop with `eglMakeCurrent failed: EGL_BAD_ACCESS`.
 ## Galaxy S7 edge (SM-G935F, hero2lte)
 
 A bring-up device layer for the Galaxy S7 edge (Exynos 8890), built on
-Ivaylo Ivanov's Exynos 8890 mainline work: mainline Linux 7.3 with 36
+Ivaylo Ivanov's Exynos 8890 mainline work: mainline Linux 7.3 with 49
 patches, dream2lte-mainline's boot shim retargeted at the 8890, a TWRP zip
 builder and an `installer/ztos build --target hero2lte` target.
 
@@ -257,7 +257,7 @@ CPU frequency scaling, GPU DVFS and the big Mongoose cores. Only the Exynos
 SM-G935F (and probably the SM-G935FD) is supported; the Snapdragon
 SM-G935U/V/T cannot use any of this.
 
-Verified from this tree on 2026-12-27: the 36-patch kernel built cleanly into
+Verified from this tree on 2026-12-27: the then 36-patch kernel built cleanly into
 `out/ztos-hero2lte-boot.img` (31,787,008 bytes, sha256 `64323ac1…`), the
 hero2lte system build completed (5.3 GB root image, 926 modules for
 `7.3.0-ztos-hero2lte`), and the TWRP zip

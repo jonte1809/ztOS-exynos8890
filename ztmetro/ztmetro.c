@@ -12638,6 +12638,57 @@ static void run_detached(const char *program, const char *a1, const char *a2, co
 	}
 }
 
+/* Start a helper and wait at most timeout_ms for it to finish: a policy
+ * helper that blocks (flock, sudo prompt, missing helper) must never hold up
+ * the compositor or the display-off transition. Returns the wait status, or
+ * -1 when it timed out or could not be started. */
+static int run_bounded(const char *program, const char *a1, int timeout_ms) {
+	if (g_nested && strcmp(program, "ztapps") != 0) {
+		wlr_log(WLR_INFO, "nested: not running %s %s", program, a1 ? a1 : "");
+		return 0;
+	}
+	pid_t pid = vfork();	/* (not fork: see launch_core) */
+	if (pid == 0) {
+		setsid();
+		child_priority();
+		signal(SIGCHLD, SIG_DFL);
+		int null = open("/dev/null", O_RDWR);
+		if (null >= 0) {
+			dup2(null, 1);
+			dup2(null, 2);
+			if (null > 2) close(null);
+		}
+		close_inherited();
+		execlp(program, program, a1, (char *)NULL);
+		_exit(127);
+	}
+	if (pid < 0) return -1;
+	struct sigaction previous, reap = { .sa_handler = SIG_DFL };
+	sigemptyset(&reap.sa_mask);
+	sigaction(SIGCHLD, &reap, &previous);
+	int status = -1;
+	long elapsed = 0;
+	for (;;) {
+		pid_t r = waitpid(pid, &status, WNOHANG);
+		if (r == pid) break;
+		if (r < 0 && errno != EINTR) {
+			status = -1;
+			break;
+		}
+		if (elapsed >= timeout_ms) {
+			kill(-pid, SIGKILL);
+			while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+			status = -1;
+			break;
+		}
+		struct timespec pause = { .tv_sec = 0, .tv_nsec = 20 * 1000 * 1000 };
+		nanosleep(&pause, NULL);
+		elapsed += 20;
+	}
+	sigaction(SIGCHLD, &previous, NULL);
+	return status;
+}
+
 static void modem_tell(const char *line) {
 	int fd = open("/run/ztoscorenetworking.ctl", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
 	if (fd >= 0) {
@@ -15382,16 +15433,11 @@ static void screen_set(struct zt_server *server, bool on) {
 	if (!on && server->auth_active) auth_finish(server);
 	bool demoloop = demoloop_active();
 	/* Freeze completes before the display-off transition can let zrn-sleepd
-	 * enter SoC sleep. The configured keep_awake list is honored by the helper. */
+	 * enter SoC sleep. Bounded so a stuck helper cannot hold the display on;
+	 * the configured keep_awake list is honored by the helper. */
 	if (!on && !demoloop) {
-		/* system() must reap this child to confirm completion. Other launch
-		 * children normally auto-reap through the ignored SIGCHLD action. */
 		waydroid_power_request("screen-off");
-		struct sigaction previous, reap = { .sa_handler = SIG_DFL };
-		sigemptyset(&reap.sa_mask);
-		sigaction(SIGCHLD, &reap, &previous);
-		int status = system("/usr/local/bin/ztos-waydroid-power screen-off");
-		sigaction(SIGCHLD, &previous, NULL);
+		int status = run_bounded("ztos-waydroid-power", "screen-off", 2000);
 		if (status != 0) {
 			wlr_log(WLR_ERROR, "Waydroid did not confirm screen-off freeze");
 		} else {

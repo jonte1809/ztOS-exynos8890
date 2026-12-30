@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000049 Mon Sep 17 00:00:00 2001
+From: ztos-build <ztos-build@localhost>
+Date: Wed, 30 Dec 2026 01:00:00 +0100
+Subject: [PATCH] soc: samsung: exynos8890-decon-vclk: fix screen off clearing
+ and panel watchdog
+
+Two separate causes for "screen does not turn off / does not come back":
+
+- drm_sysfb_plane_helper_atomic_disable() clears only the S-Boot scanout
+  buffer, but with double buffering DECON may be scanning the coherent
+  buffer instead. Clear both buffers and point the VPP base back at the
+  scanout so the display really goes black and the next wake starts from a
+  known state.
+
+- The panel watchdog treated anything below 40 frames/s as a stuck panel.
+  On test L the panel normally runs at ~14-60 frames/s depending on what
+  is on screen, so a second or two after the VCLK switch (and after a wake)
+  the watchdog sleep-cycled a healthy panel, leaving it stuck at 0
+  frames/s (black) until reboot. Only recover after two consecutive
+  periods below ~6 frames/s (1 s of stall); ignore healthy low rates and
+  the first slow check after a wake.
+
+diff --git a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+index b6c0738..43dc203 100644
+--- a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
++++ b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+@@ -26,6 +26,7 @@ extern int exynos8890_decon_back_buffer(void **vaddr, size_t *size);
+ extern int exynos8890_decon_front_buffer(void **vaddr, size_t *size);
+ extern int exynos8890_decon_flip(void);
+ extern void exynos8890_decon_set_screen_on(bool on);
++extern void exynos8890_decon_screen_off(void);
+ static bool sysfb_buffers_synced;
+ #endif
+ 
+@@ -636,6 +637,7 @@ void drm_sysfb_plane_helper_atomic_disable(struct drm_plane *plane,
+ #ifdef CONFIG_EXYNOS8890_DECON_VCLK
+ 	sysfb_buffers_synced = false;
+ 	exynos8890_decon_set_screen_on(false);
++	exynos8890_decon_screen_off();
+ #endif
+ 	/* Clear buffer to black if disabled */
+ 	dst_vmap += drm_fb_clip_offset(dst_pitch, dst_format, &dst_clip);
+diff --git a/drivers/soc/samsung/exynos8890-decon-vclk.c b/drivers/soc/samsung/exynos8890-decon-vclk.c
+index 61674c7..dcd4a1f 100644
+--- a/drivers/soc/samsung/exynos8890-decon-vclk.c
++++ b/drivers/soc/samsung/exynos8890-decon-vclk.c
+@@ -30,6 +30,7 @@
+ #include <linux/mod_devicetable.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/string.h>
+ #include <linux/workqueue.h>
+ 
+ #define DECON_DISPIF_LINE_COUNT		0x008c
+@@ -139,7 +140,15 @@ struct decon_vclk {
+ #define MIPI_DSI_DCS_SHORT_WRITE_PARAM	0x15
+ 
+ #define WATCH_PERIOD_MS			500
+-#define WATCH_MIN_FRAMES		20	/* of 30 in 500 ms at 60 Hz */
++/*
++ * A stall is what needs recovering, not a low frame rate: on test L the
++ * panel normally moves between ~14 and ~60 frames/s depending on what is
++ * on screen. The old 20-of-30 threshold made the watchdog sleep-cycle a
++ * healthy panel a second or two after the VCLK switch (and on wake), which
++ * left it at 0 frames/s (black) with no way back.
++ */
++#define WATCH_MIN_FRAMES		3	/* under ~6 frames/s counts as stalled */
++#define WATCH_STALL_CHECKS		2	/* consecutive slow checks (1 s) before recovering */
+ #define WATCH_MAX_TRIES			5
+ 
+ static int dsim_dcs(struct decon_vclk *dv, u8 di, u8 cmd, u8 param)
+@@ -173,21 +182,20 @@ static void decon_vclk_watch(struct work_struct *work)
+ 	u32 frame = readl(dv->regs + DECON_FRAME_ID), frames = frame - dv->frame;
+ 	unsigned long next = msecs_to_jiffies(WATCH_PERIOD_MS);
+ 
+-	if (frames >= WATCH_MIN_FRAMES) {
++	if (frames >= WATCH_MIN_FRAMES || !decon_screen_on) {
+ 		dv->failed = 0;
+ 	} else if (dv->failed < WATCH_MAX_TRIES) {
+ 		/*
+-		 * Sleep-cycle only while the screen is on. When the display
+-		 * is off DECON stops and poking the (powered-down) DSIM with
+-		 * DCS writes raises an asynchronous SError that panics the
+-		 * kernel (seen on test D at 399 s uptime). When the screen
+-		 * is on but DECON has halted waiting for a stuck panel TE,
+-		 * the sleep cycle is exactly the recovery needed.
++		 * One slow check is not a stall (a wake or a heavy frame can
++		 * be late); only a counter that stays below WATCH_MIN_FRAMES
++		 * for WATCH_STALL_CHECKS periods is recovered. Sleep-cycling
++		 * must not run when the screen is off: poking the
++		 * powered-down DSIM with DCS writes raises an asynchronous
++		 * SError and panics the kernel (seen on test D at 399 s
++		 * uptime).
+ 		 */
+-		if (!decon_screen_on) {
+-			dv->failed = 0;
+-		} else {
+-			dv->failed++;
++		dv->failed++;
++		if (dv->failed >= WATCH_STALL_CHECKS) {
+ 			dv->recoveries++;
+ 			dev_warn(dv->dev, "panel at %u frames/s: sleep in and out (%u)\n",
+ 				 frames * 1000 / WATCH_PERIOD_MS, dv->recoveries);
+@@ -400,6 +408,35 @@ int exynos8890_decon_flip(void)
+ }
+ EXPORT_SYMBOL_GPL(exynos8890_decon_flip);
+ 
++/*
++ * Screen off: simpledrm disables the plane and clears the S-Boot scanout,
++ * but with double buffering DECON may be scanning the coherent buffer, so
++ * that clear is invisible and the panel keeps showing the last frame. Clear
++ * both buffers and point VPP back at the scanout (front_is_back = false), so
++ * the display really goes black and the next wake starts from a known state.
++ */
++void exynos8890_decon_screen_off(void)
++{
++	struct decon_vclk *dv = decon_dv;
++
++	if (!dv || !dv->back_buf || !dv->front_buf)
++		return;
++	memset(dv->front_buf, 0, dv->fb_size);
++	memset(dv->back_buf, 0, dv->fb_size);
++	wmb();
++	if (!dv->front_is_back || !dv->vpp)
++		return;
++	decon_wait_transfer_end(dv->regs);
++	writel((u32)dv->front_dma, dv->vpp + VPP_BASE_ADDR_Y);
++	writel((u32)dv->front_dma, dv->vpp + VPP_SHA_BASE_ADDR_Y);
++	wmb();
++	writel(1, dv->vpp + VPP_PINGPONG_UPDATE);
++	writel(DECON_SHADOW_UPDATE_GLOBAL, dv->regs + DECON_SHADOW_REG_UPDATE_REQ);
++	wmb();
++	dv->front_is_back = false;
++}
++EXPORT_SYMBOL_GPL(exynos8890_decon_screen_off);
++
+ static int decon_vclk_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;

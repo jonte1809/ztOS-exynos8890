@@ -126,7 +126,7 @@ is; rebuild it from the current source to include later kernel fixes.
 
 ## Installing on a Galaxy S7 edge (SM-G935F, "hero2lte")
 
-This unified tree integrates the `samsung-hero2lte` device layer (mainline Linux 7.3 + 48 patches, `simpledrm` paced at 60 Hz with the DECON VCLK switch at 42 MHz, Panfrost Mali-T880 MP12 at 240 MHz with BUCK6 at 800 mV, S6SA552 touchscreen, S2MPS16 PMIC/RTC, MAX77854 fuel gauge, UFS, microSD, USB gadget) with the latest upstream ztOS GSI and `dream2lte` tooling (`--ssh-key`, `ztos-root`, TWRP zip builder).
+This unified tree integrates the `samsung-hero2lte` device layer (mainline Linux 7.3 + 49 patches, `simpledrm` paced at 60 Hz with the DECON VCLK switch at 42 MHz, Panfrost Mali-T880 MP12 at 240 MHz with BUCK6 at 800 mV, S6SA552 touchscreen, S2MPS16 PMIC/RTC, MAX77854 fuel gauge, UFS, microSD, USB gadget) with the latest upstream ztOS GSI and `dream2lte` tooling (`--ssh-key`, `ztos-root`, TWRP zip builder).
 
 ```
 installer/ztos guide --target hero2lte

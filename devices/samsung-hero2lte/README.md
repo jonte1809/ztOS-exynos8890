@@ -35,7 +35,7 @@ None of it is in a public git tree, so the patches come from
 patchwork.kernel.org (series 1002186, 1002209, 1012973, 1002211, 1002166), with
 the binding documents left out where they no longer applied, and the driver
 hunks rebased by hand onto 7.3 (`clk-pll`, `sec-common`, `sec-i2c`,
-`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 48 patches
+`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 49 patches
 are Ivaylo's.
 
 The whole tree, with authorship, is published as
@@ -193,6 +193,19 @@ ztOS adds twenty-three:
   driver already holds instead of `ioremap`ping DECON on every frame, and
   restores the `0031` comment. Fixes the missing-prototype warnings.
 
+- `0049` (screen off/on fix): `drm_sysfb_plane_helper_atomic_disable` clears
+  only the S-Boot scanout, which with double buffering can be the buffer DECON
+  is not scanning; it now calls `exynos8890_decon_screen_off()`, which clears
+  both buffers and points the VPP base back at the scanout so the display goes
+  black and wakes from a known state. The panel watchdog also now only
+  recovers a real stall: two consecutive 500 ms windows below 3 frames instead
+  of anything under 40 frames/s. On the test-L phone a healthy 36 frames/s
+  panel after a wake was sleep-cycled by the old threshold and then stuck at
+  0 frames/s (black) until reboot. `ztmetro` now bounds the screen-off
+  `ztos-waydroid-power` call to 2 s instead of waiting on the helper's 30 s
+  `flock`, and `power.sh` exits cleanly when the Waydroid recover helper is
+  not installed (hero2lte has no Waydroid payload).
+
 What that gives, on paper: the 4 Cortex-A53 cores (the Mongoose cores are left
 off upstream: their TLB erratum), S-Boot's framebuffer through simpledrm at a
 paced 60 Hz, DECON's VCLK at 42 MHz (60 Hz panel refresh after 30 s, with a
@@ -244,7 +257,7 @@ the herolte port cover details that apply here too:
 
 | File | What it does |
 |---|---|
-| `kernel/patches/` | the 48 patches above, on mainline `a804c5742bff` (7.3, the start of the 7.4 merge window; the same base as dream2lte) |
+| `kernel/patches/` | the 49 patches above, on mainline `a804c5742bff` (7.3, the start of the 7.4 merge window; the same base as dream2lte) |
 | `kernel/hero2lte.fragment` | the board config: only Exynos, simpledrm, pstore, reboot modes, S2MPS16 + MAX77838, SD card, USB gadget; hangs and oopses reboot |
 | `kernel/ztos.fragment` | the GSI's kernel contract, as for the S8+, with module version `-ztos-hero2lte` |
 | `kernel/init` | the initramfs: closes the MAX77854 MUIC's USB switch, then finds the root: `ztos.root=`, USERDATA or an ext4 labelled `ztos-root` (an SD card partition). Without one it stays up: logs on the screen, and a USB NCM link with a shell on 172.16.42.1 (the same IDs and addresses as `zboot-usb-gadget`), after pointing the MAX77854 MUIC's switch at the AP (S-Boot leaves it open; no mainline driver), with a shell on port 23 (`nc`); the devices still waiting on probe deferral are printed on the screen, and any button reboots to TWRP |
@@ -261,7 +274,7 @@ BUSYBOX=/path/to/busybox.static D2L_SRC=/path/to/dream2lte-mainline STOCK_BOOT=s
 ```
 
 That was re-run from scratch on 2026-12-27 with ARM GNU toolchain 14.3.rel1
-and the stock `G935FXXU8EVH3` `boot.img`: all 48 patches applied to mainline
+and the stock `G935FXXU8EVH3` `boot.img`: all 48 patches of the series at that time applied to mainline
 7.3, the build passed the GSI kernel contract with no warnings in the device
 files, and the packed `out/ztos-hero2lte-boot.img` (7.3.0-ztos-hero2lte,
 dev-recovery, uncompressed) is 31,787,008 bytes, inside the 40 MiB BOOT

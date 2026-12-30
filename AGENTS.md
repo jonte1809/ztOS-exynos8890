@@ -9,13 +9,14 @@ start from scratch, so this file must stay **self-contained and tool-agnostic**:
 record state, verified facts, exact commands, environment paths and next steps
 here rather than relying on one agent's chat memory.
 
-## Handoff — resume here (last updated 2026-12-28)
+## Handoff — resume here (last updated 2026-12-30)
 
 - **Goal:** verified ztOS port for Galaxy S7 edge (SM-G935F, Exynos `hero2lte`)
   in this repo, based on `jonte1809/ztOS` branch `samsung-hero2lte`, plus
   improvements; commit and push when verified.
 - **Done and verified:**
-  - Kernel + boot image built from scratch with 48 patches and stock
+  - Kernel + boot image built from scratch with 48 patches (now 49 with
+    2026-12-30 patch 0049, not yet built) and stock
     `G935FXXU8EVH3` DTBH: `out/ztos-hero2lte-boot.img` 31,787,008 B, sha256
     `64323ac13afb1800ba4b09c3308250a890de01d4ca017946a20e49f0d152064b`
     (details below).
@@ -156,7 +157,7 @@ here rather than relying on one agent's chat memory.
   which merges `homecharlygit/ztOS` S8+ (`dream2lte`) tooling/tree and upstream
   `Zerone-Laboratories/ztOS`.
 - Repo documentation:
-  - `devices/samsung-hero2lte/README.md` — device layer, all 48 patches, build/install steps, hardware state.
+  - `devices/samsung-hero2lte/README.md` — device layer, all 49 patches, build/install steps, hardware state.
   - `README.md` — top-level ztOS README, has a Galaxy S7 edge section.
   - `installer/README.md` — installer/build documentation incl. hero2lte.
 - No physical S7 edge is attached to this machine. Never claim hardware
@@ -175,7 +176,7 @@ here rather than relying on one agent's chat memory.
    or use a fresh `BUILD_DIR` when the series changes.
 3. Patch authorship is kept (original 36: 13 Ivaylo Ivanov / 23 homecharlygit;
    0036 is homecharlygit cleanup of 0032–0035; 0037–0048 added locally
-   2026-12-28 by the ztOS build, total 48). Base is mainline
+   2026-12-28, 0049 added 2026-12-30, total 49). Base is mainline
    `a804c5742bff224d4cb4d25dd383554d598be32b` (Linux 7.3, start of 7.4 merge
    window; same base as dream2lte).
 4. When changing the patch series or build, update: `devices/samsung-hero2lte/README.md`
@@ -196,7 +197,7 @@ here rather than relying on one agent's chat memory.
   `412725b` contain the 0036 patch + docs/build-script updates + AGENTS notes).
   (This file is updated after every user message/change; check `git status`.)
 - **Kernel/boot image build: verified.** Full `build-boot.sh --dev-recovery`
-  with 48 patches + stock `G935FXXU8EVH3` boot image succeeded from scratch
+  with 48 patches (series was 48 at the time; now 49) + stock `G935FXXU8EVH3` boot image succeeded from scratch
   (Linux 7.3.0-ztos-hero2lte, GSI kernel contract passed, zero warnings in
   device files; `-Wmissing-prototypes` warnings fixed by 0036).
   - `out/ztos-hero2lte-boot.img`: 31,787,008 bytes (<= 40 MiB BOOT limit),
@@ -335,7 +336,7 @@ Staging happens in `ztos-work/hero2lte/twrp-zip`; the root tarball is > 1.5 GB.
 flashes BOOT and verifies. Installation docs: TWRP -> Install zip; keep TWRP in
 RECOVERY.
 
-## Kernel patch series quick reference (48 patches on mainline 7.3)
+## Kernel patch series quick reference (49 patches on mainline 7.3)
 
 Patches live in `devices/samsung-hero2lte/kernel/patches/`. Read the device
 README for the full table. Key ones:
@@ -358,6 +359,13 @@ README for the full table. Key ones:
   `simpledrm.c`; removes unused `vpp` resource/16 MB DMA alloc; caches DECON
   mapping for `exynos8890_decon_wait_transfer_end()`; restores 0031 comment;
   fixes `-Wmissing-prototypes`.
+- 0037–0048: display/DECON experiments and fixes (GPU 650 MHz, BUCK6 900 mV,
+  VCLK mux switch variants, double buffering via VPP base flip, watchdog
+  screen-on/off tracking, flip wait restore). See device README.
+- 0049 (2026-12-30, unbuilt): clears both double buffers + resets VPP base in
+  `exynos8890_decon_screen_off()` called from `atomic_disable`; panel watchdog
+  only recovers a real stall (2x500 ms below 3 frames) instead of sleep-cycling
+  healthy 36 fps panels after a wake and leaving them at 0 fps (black).
 
 Patchwork series numbers: 1002186, 1002209, 1012973, 1002211, 1002166.
 
@@ -413,3 +421,72 @@ Patchwork series numbers: 1002186, 1002209, 1012973, 1002211, 1002166.
 - Stock firmware download: `/mnt/hdd/tmp/opencode/samloader-rs/samloader download -m
   SM-G935F -r DBT -s ap -d <dir>` (legacy python samloader 403s; samfw.com is
   Cloudflare-blocked).
+
+## Display/DECON analysis (2026-12-30)
+
+Deep-dive performed on the scanout path (simpledrm + exynos8890-decon-vclk).
+Key conclusions:
+
+- Artifacts are NOT in framebuffer content (RAM dumps during animation are
+  clean); they are DECON FIFO underrun at frame start caused by bus contention
+  from memory copies (post-flip damage sync copy / pre-copy) racing DECON's
+  early scan of the top lines, plus GPU bus traffic at 650 MHz.
+- All downstream-matching settings verified live: BTS QoS (disp prio 8/MO 0x10/
+  timeout 0x40, GPU prio 4), porch (timing0 0x000f0003, ctrl 0x80 0x01000017),
+  DSIM HSYNC timeout 0x3f, internal dividers 0x00030001/0x00010001. Timing is
+  not the cause; contention is.
+- Strongest single test: downclock GPU 650 -> 240 MHz (revert 0037's
+  assigned-clock-rates) in a new boot image. Also consider deferring/removing
+  the post-flip sync copy in drm_sysfb_modeset.c.
+- Code risks: `sysfb_buffers_synced` static with no locking; watchdog relies on
+  simpledrm reporting connector state (DPMS paths may not); 100 ms busy-wait in
+  decon_wait_transfer_end blocks the DRM commit thread.
+
+### Screen off / on symptom (2026-12-30, test-L phone) — fixed in 0049, unbuilt
+
+User: "the screen doesnt wanna turn off. I press power and it turns off after
+30 seconds then doesnt turn back on."
+
+Live-phone evidence (same boot, USB NCM `enp42s0f3u4`, SSH to 172.16.42.1):
+- `journalctl` screen timeline: on 00:24:18 → off 00:24:48.8 → on 00:24:51 →
+  off 00:25:29.8 → on 00:25:33.6 → off 00:26:33.0 → on 00:26:34.0.
+- Kernel dmesg at uptime 162.4 s (00:26:38, 4 s after that wake):
+  `panel at 36 frames/s: sleep in and out (1)`, then `0 frames/s` recoveries
+  (2)–(8) at ~0.8 s spacing; DECON frame counter stayed 0 and the panel remained
+  black. Root cause: `WATCH_MIN_FRAMES = 20` per 500 ms (=40 fps) treated a
+  healthy ~36 fps panel as stalled and sleep-cycled it; after the sleep cycle
+  it never came back (0 fps) until reboot.
+- `ztmetro.log` shows `Waydroid did not confirm screen-off freeze` immediately
+  followed by `Turning off` / `screen off` (~20 ms later), because
+  `/usr/local/libexec/ztos-waydroid-recover` is absent on hero2lte (layer.sh
+  only installs `power.sh`); `power.sh` calls `sudo -n ... recover` and fails
+  fast, so the 30 s block is only a theoretical `flock -w 30` risk, not the
+  observed cause, but it should still be bounded.
+- Screen-off clear bug confirmed by code: `drm_sysfb_plane_helper_atomic_disable`
+  only makes sure `sysfb->fb_addr` (S-Boot scanout 0xe2a00000) is black, which
+  misses the coherent back buffer when DECON scans it (`front_is_back == true`).
+
+Implemented 2026-12-30 (committed locally; NOT pushed/built/flashed here —
+no toolchain or `/mnt/hdd/ztos-cache` in this session):
+- `devices/samsung-hero2lte/kernel/patches/0049-...patch`:
+  - `exynos8890_decon_screen_off()` clears both `front_buf`/`back_buf`, flips
+    VPP base back to `front_dma` (`front_is_back=false`) and updates shadow
+    registers; called from `drm_sysfb_plane_helper_atomic_disable`.
+  - watchdog: `WATCH_MIN_FRAMES` 20→3, recovers only after 2 consecutive slow
+    500 ms checks (`WATCH_STALL_CHECKS`), resets on good frames or screen off.
+- `ztmetro/ztmetro.c`: new `run_bounded()` waits max 2 s for
+  `ztos-waydroid-power screen-off` (kill process group on timeout) instead of
+  synchronous `system()` blocking the compositor up to `flock -w 30`.
+- `android/waydroid/power.sh`: exits 0 early when
+  `/usr/local/libexec/ztos-waydroid-recover` is not executable (no hero2lte
+  Waydroid payload; stops sudo error spam).
+- Docs updated: device README patch list/count 49, top-level README, installer
+  README, AGENTS.
+
+Next step: rebuild kernel boot image with patch 0049 (fresh BUILD_DIR or delete
+`linux` because patch series hash changed) and the system image (ztmetro +
+power.sh), flash, verify: power off clears screen immediately, power on panel
+stays alive at ~36–60 fps with no `panel at ... sleep in and out` log, and
+repeated off/on cycles work. Host phone network uses NM profile `ztos-usb` on
+`enp42s0f3u4` (host 172.16.42.2/24); phone reachable with password `ztos`
+(`/mnt/hdd/tmp/opencode/askpass.sh` + `setsid -w env SSH_ASKPASS=...`).

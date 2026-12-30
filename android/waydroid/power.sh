@@ -50,6 +50,9 @@ case ${1:-} in
     screen-on) exit 0 ;;
     *) exit 2 ;;
 esac
+# Devices without a Waydroid payload (hero2lte) install only this helper:
+# there is nothing to freeze, and sudo -n would just fail on every call.
+if [[ ! -x /usr/local/libexec/ztos-waydroid-recover ]]; then exit 0; fi
 # One finite worker at a time; stale children read current compositor policy.
 exec 8>"$runtime/ztos-waydroid-power.lock"
 flock -w 30 8
